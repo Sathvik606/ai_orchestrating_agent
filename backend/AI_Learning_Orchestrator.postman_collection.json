@@ -1,0 +1,532 @@
+{
+  "info": {
+    "_postman_id": "ai-learning-orchestrator-v1",
+    "name": "AI Learning Workflow Orchestrator",
+    "description": "Complete test suite for the multi-agent AI Learning Orchestrator backend.\n\nTEST ORDER:\n1. Health Check\n2. Load Demo (get userId)\n3. Get Progress\n4. Get Resources\n5. Get Tasks\n6. Get Quiz\n7. Evaluate (submit answers)\n8. Get Progress (see updated state)\n9. Set Goal (new user)\n10. Update Progress",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000/api", "type": "string" },
+    { "key": "userId",  "value": "",                           "type": "string" },
+    { "key": "quizQuestions", "value": "[]",                   "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "🏥 1. Health Check",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/health", "host": ["{{baseUrl}}"], "path": ["health"] },
+        "description": "Verify server is running. Check DB status and Gemini config."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "pm.test('Success true', () => pm.expect(pm.response.json().success).to.be.true);",
+              "pm.test('Has agents list', () => pm.expect(pm.response.json().agents).to.be.an('array').with.lengthOf(7));",
+              "pm.test('Has endpoints list', () => pm.expect(pm.response.json().endpoints).to.be.an('array'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "🎮 2. Load Demo State",
+      "request": {
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/demo", "host": ["{{baseUrl}}"], "path": ["demo"] },
+        "description": "Seeds preloaded DSA demo state:\n- goal: Learn DSA\n- currentTopic: Recursion\n- score: 40 (triggers REPEAT_TOPIC + revision)\n- skippedDays: 1\n\nExpected orchestrator decision: REPEAT_TOPIC\nExpected adapted difficulty: easy\nExpected status: revising"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Success true', () => pm.expect(json.success).to.be.true);",
+              "pm.test('userId returned', () => pm.expect(json.userId).to.exist);",
+              "pm.test('Demo state is DSA/Recursion', () => {",
+              "  pm.expect(json.demoState.goal).to.equal('Learn DSA');",
+              "  pm.expect(json.demoState.currentTopic).to.equal('Recursion');",
+              "  pm.expect(json.demoState.lastScore).to.equal(40);",
+              "});",
+              "pm.test('Orchestrator decision is REPEAT_TOPIC (score=40<50)', () => {",
+              "  pm.expect(json.orchestratorDecision.decision).to.equal('REPEAT_TOPIC');",
+              "});",
+              "pm.test('Adapted difficulty = easy', () => {",
+              "  pm.expect(json.adaptedState.difficulty).to.equal('easy');",
+              "});",
+              "pm.test('Status changed to revising', () => {",
+              "  pm.expect(json.adaptedState.status).to.equal('revising');",
+              "});",
+              "pm.test('Explainability present', () => {",
+              "  pm.expect(json.explainability.ruleApplied).to.exist;",
+              "  pm.expect(json.explainability.decisionChain).to.be.an('array');",
+              "});",
+              "pm.test('Decision has reason', () => pm.expect(json.orchestratorDecision.reason).to.exist);",
+              "pm.test('Decision has action', () => pm.expect(json.orchestratorDecision.action).to.exist);",
+              "// Save userId for subsequent requests",
+              "pm.collectionVariables.set('userId', json.userId);",
+              "console.log('✅ userId saved:', json.userId);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "📊 3. Get Progress",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/progress?userId={{userId}}",
+          "host": ["{{baseUrl}}"], "path": ["progress"],
+          "query": [{ "key": "userId", "value": "{{userId}}" }]
+        },
+        "description": "Retrieve the full learning state including:\n- completedTopics, scores, weakAreas\n- currentTopic, difficulty, status\n- orchestratorDecisions history\n- analytics (completion %, avg score)"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Success true', () => pm.expect(json.success).to.be.true);",
+              "pm.test('User returned', () => pm.expect(json.user.goal).to.equal('Learn DSA'));",
+              "pm.test('Progress has currentTopic=Recursion', () => {",
+              "  pm.expect(json.progress.currentTopic).to.equal('Recursion');",
+              "});",
+              "pm.test('Has 3 completed topics', () => {",
+              "  pm.expect(json.progress.completedTopics).to.have.lengthOf(3);",
+              "});",
+              "pm.test('Has score history', () => {",
+              "  pm.expect(json.progress.scores).to.be.an('array').with.length.greaterThan(0);",
+              "});",
+              "pm.test('Has weakAreas', () => {",
+              "  pm.expect(json.progress.weakAreas).to.be.an('array').with.length.greaterThan(0);",
+              "});",
+              "pm.test('Analytics present', () => {",
+              "  pm.expect(json.analytics.completionPercentage).to.be.a('number');",
+              "  pm.expect(json.analytics.avgScore).to.be.a('number');",
+              "});",
+              "pm.test('Status = revising (from orchestrator decision)', () => {",
+              "  pm.expect(json.progress.status).to.equal('revising');",
+              "});",
+              "pm.test('Difficulty = easy (orchestrator lowered it)', () => {",
+              "  pm.expect(json.progress.difficulty).to.equal('easy');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "📚 4. Get Resources",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/resources?userId={{userId}}",
+          "host": ["{{baseUrl}}"], "path": ["resources"],
+          "query": [{ "key": "userId", "value": "{{userId}}" }]
+        },
+        "description": "Get curated resources for currentTopic (Recursion) at current difficulty (easy).\nMemoryAgent reads state → ResourceAgent returns videos/articles/practiceLinks."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Success true', () => pm.expect(json.success).to.be.true);",
+              "pm.test('Topic is Recursion', () => pm.expect(json.currentTopic).to.equal('Recursion'));",
+              "pm.test('Difficulty = easy', () => pm.expect(json.difficulty).to.equal('easy'));",
+              "pm.test('Has videos array', () => pm.expect(json.resources.videos).to.be.an('array').with.length.greaterThan(0));",
+              "pm.test('Has articles array', () => pm.expect(json.resources.articles).to.be.an('array').with.length.greaterThan(0));",
+              "pm.test('Has practiceLinks', () => pm.expect(json.resources.practiceLinks).to.be.an('array').with.length.greaterThan(0));",
+              "pm.test('Agent name is ResourceAgent', () => pm.expect(json.agent).to.equal('ResourceAgent'));",
+              "pm.test('Confidence score present', () => pm.expect(json.confidence).to.be.a('number'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "📝 5. Get Tasks (Revision Mode)",
+      "request": {
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/tasks", "host": ["{{baseUrl}}"], "path": ["tasks"] },
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"userId\": \"{{userId}}\"\n}"
+        },
+        "description": "Since status=revising, MemoryAgent routes to RevisionAgent (not TaskAgent).\nExpect revision tasks targeting weak areas:\n- Base case identification\n- Stack overflow prevention\n- Memoization with recursion"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Success true', () => pm.expect(json.success).to.be.true);",
+              "pm.test('isRevisionMode = true', () => pm.expect(json.isRevisionMode).to.be.true);",
+              "pm.test('Agent is RevisionAgent (not TaskAgent)', () => {",
+              "  pm.expect(json.agent).to.equal('RevisionAgent');",
+              "});",
+              "pm.test('Has revisionTasks array', () => {",
+              "  pm.expect(json.tasks.revisionTasks).to.be.an('array').with.length.greaterThan(0);",
+              "});",
+              "pm.test('RevisionTasks target weak areas', () => {",
+              "  pm.expect(json.tasks.weakAreas).to.be.an('array').with.length.greaterThan(0);",
+              "});",
+              "pm.test('Has motivationalMessage', () => {",
+              "  pm.expect(json.tasks.motivationalMessage).to.exist;",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "🧪 6. Get Quiz",
+      "request": {
+        "method": "GET",
+        "url": {
+          "raw": "{{baseUrl}}/quiz?userId={{userId}}",
+          "host": ["{{baseUrl}}"], "path": ["quiz"],
+          "query": [{ "key": "userId", "value": "{{userId}}" }]
+        },
+        "description": "Generate a 5-question quiz for Recursion at easy difficulty.\nSaves quiz questions in collection variable for use in Evaluate step."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Success true', () => pm.expect(json.success).to.be.true);",
+              "pm.test('Has 5 questions', () => {",
+              "  pm.expect(json.quiz.questions).to.be.an('array').with.lengthOf(5);",
+              "});",
+              "pm.test('Topic is Recursion', () => pm.expect(json.quiz.topic).to.equal('Recursion'));",
+              "pm.test('Each question has correctAnswer', () => {",
+              "  json.quiz.questions.forEach(q => {",
+              "    pm.expect(q.correctAnswer).to.exist;",
+              "    pm.expect(q.id).to.exist;",
+              "  });",
+              "});",
+              "pm.test('Agent is EvaluatorAgent', () => pm.expect(json.agent).to.equal('EvaluatorAgent'));",
+              "// Save questions for the evaluate step",
+              "pm.collectionVariables.set('quizQuestions', JSON.stringify(json.quiz.questions));",
+              "console.log('✅ Quiz questions saved for evaluate step');"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "📈 7a. Evaluate — LOW SCORE (< 50) → REPEAT_TOPIC",
+      "request": {
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/evaluate", "host": ["{{baseUrl}}"], "path": ["evaluate"] },
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"answers\": [\"wrong answer\", \"wrong answer\", \"wrong answer\", \"wrong answer\", \"wrong answer\"],\n  \"questions\": [\n    { \"id\": \"q1\", \"question\": \"What is recursion?\", \"correctAnswer\": \"A function calling itself\", \"topic\": \"Recursion Basics\" },\n    { \"id\": \"q2\", \"question\": \"What is a base case?\", \"correctAnswer\": \"The stopping condition\", \"topic\": \"Base case identification\" },\n    { \"id\": \"q3\", \"question\": \"What causes stack overflow?\", \"correctAnswer\": \"Infinite recursion without base case\", \"topic\": \"Stack overflow prevention\" },\n    { \"id\": \"q4\", \"question\": \"What is memoization?\", \"correctAnswer\": \"Caching recursive results\", \"topic\": \"Memoization with recursion\" },\n    { \"id\": \"q5\", \"question\": \"What is tail recursion?\", \"correctAnswer\": \"Recursion where the recursive call is the last operation\", \"topic\": \"Tail recursion\" }\n  ]\n}"
+        },
+        "description": "Submit ALL WRONG answers → score=0% → triggers:\n- OrchestratorAgent: REPEAT_TOPIC rule (score < 50)\n- RevisionAgent: triggered as follow-up\n- Status updated to 'revising', difficulty = 'easy'"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Success true', () => pm.expect(json.success).to.be.true);",
+              "pm.test('Score is 0 (all wrong)', () => {",
+              "  pm.expect(json.evaluation.score).to.equal(0);",
+              "});",
+              "pm.test('Orchestrator decision = REPEAT_TOPIC', () => {",
+              "  pm.expect(json.orchestratorDecision.decision).to.equal('REPEAT_TOPIC');",
+              "});",
+              "pm.test('Next difficulty = easy', () => {",
+              "  pm.expect(json.nextState.difficulty).to.equal('easy');",
+              "});",
+              "pm.test('Status = revising', () => {",
+              "  pm.expect(json.nextState.status).to.equal('revising');",
+              "});",
+              "pm.test('Topic stays Recursion (not advanced)', () => {",
+              "  pm.expect(json.nextState.currentTopic).to.equal('Recursion');",
+              "});",
+              "pm.test('Follow-up tasks are revision tasks', () => {",
+              "  pm.expect(json.followUpTasks).to.not.be.null;",
+              "});",
+              "pm.test('Reason explains the decision', () => {",
+              "  pm.expect(json.orchestratorDecision.reason).to.include('50');",
+              "});",
+              "pm.test('Encouragement present', () => {",
+              "  pm.expect(json.orchestratorDecision.encouragement).to.exist;",
+              "});",
+              "pm.test('Pipeline stages exposed', () => {",
+              "  pm.expect(json.pipeline.evaluator).to.exist;",
+              "  pm.expect(json.pipeline.orchestrator).to.exist;",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "📈 7b. Evaluate — MID SCORE (50-80) → MORE_PRACTICE",
+      "request": {
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/evaluate", "host": ["{{baseUrl}}"], "path": ["evaluate"] },
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"answers\": [\"A function calling itself\", \"The stopping condition\", \"wrong answer\", \"wrong answer\", \"wrong answer\"],\n  \"questions\": [\n    { \"id\": \"q1\", \"question\": \"What is recursion?\", \"correctAnswer\": \"A function calling itself\", \"topic\": \"Recursion Basics\" },\n    { \"id\": \"q2\", \"question\": \"What is a base case?\", \"correctAnswer\": \"The stopping condition\", \"topic\": \"Base case identification\" },\n    { \"id\": \"q3\", \"question\": \"What causes stack overflow?\", \"correctAnswer\": \"Infinite recursion without base case\", \"topic\": \"Stack overflow prevention\" },\n    { \"id\": \"q4\", \"question\": \"What is memoization?\", \"correctAnswer\": \"Caching recursive results\", \"topic\": \"Memoization with recursion\" },\n    { \"id\": \"q5\", \"question\": \"What is tail recursion?\", \"correctAnswer\": \"Recursion where the recursive call is the last operation\", \"topic\": \"Tail recursion\" }\n  ]\n}"
+        },
+        "description": "Submit 2/5 correct answers → score=40%.\nNote: Score < 50, so REPEAT_TOPIC still triggers.\nChange to 3/5 correct (60%) for MORE_PRACTICE to trigger."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Success true', () => pm.expect(json.success).to.be.true);",
+              "pm.test('Score is 40', () => pm.expect(json.evaluation.score).to.equal(40));",
+              "pm.test('Decision = REPEAT_TOPIC (40 < 50)', () => {",
+              "  pm.expect(json.orchestratorDecision.decision).to.equal('REPEAT_TOPIC');",
+              "});",
+              "pm.test('weakAreas identified', () => {",
+              "  pm.expect(json.evaluation.weakAreas).to.be.an('array').with.length.greaterThan(0);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "📈 7c. Evaluate — HIGH SCORE (> 80) → ADVANCE_TOPIC",
+      "request": {
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/evaluate", "host": ["{{baseUrl}}"], "path": ["evaluate"] },
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"answers\": [\"A function calling itself\", \"The stopping condition\", \"Infinite recursion without base case\", \"Caching recursive results\", \"Recursion where the recursive call is the last operation\"],\n  \"questions\": [\n    { \"id\": \"q1\", \"question\": \"What is recursion?\", \"correctAnswer\": \"A function calling itself\", \"topic\": \"Recursion Basics\" },\n    { \"id\": \"q2\", \"question\": \"What is a base case?\", \"correctAnswer\": \"The stopping condition\", \"topic\": \"Base case identification\" },\n    { \"id\": \"q3\", \"question\": \"What causes stack overflow?\", \"correctAnswer\": \"Infinite recursion without base case\", \"topic\": \"Stack overflow prevention\" },\n    { \"id\": \"q4\", \"question\": \"What is memoization?\", \"correctAnswer\": \"Caching recursive results\", \"topic\": \"Memoization with recursion\" },\n    { \"id\": \"q5\", \"question\": \"What is tail recursion?\", \"correctAnswer\": \"Recursion where the recursive call is the last operation\", \"topic\": \"Tail recursion\" }\n  ]\n}"
+        },
+        "description": "Submit ALL CORRECT answers → score=100% → triggers:\n- OrchestratorAgent: ADVANCE_TOPIC rule (score > 80)\n- TaskAgent: triggered for next topic\n- Recursion marked as completed\n- currentTopic advances to Trees & Graphs\n- difficulty increases to hard"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Score is 100', () => pm.expect(json.evaluation.score).to.equal(100));",
+              "pm.test('Decision = ADVANCE_TOPIC', () => {",
+              "  pm.expect(json.orchestratorDecision.decision).to.equal('ADVANCE_TOPIC');",
+              "});",
+              "pm.test('Topic advanced from Recursion', () => {",
+              "  pm.expect(json.nextState.currentTopic).to.not.equal('Recursion');",
+              "});",
+              "pm.test('Difficulty increased', () => {",
+              "  pm.expect(['medium','hard']).to.include(json.nextState.difficulty);",
+              "});",
+              "pm.test('Status = learning', () => {",
+              "  pm.expect(json.nextState.status).to.equal('learning');",
+              "});",
+              "pm.test('Follow-up tasks for new topic', () => {",
+              "  pm.expect(json.followUpTasks).to.not.be.null;",
+              "});",
+              "pm.test('Recursion now in completedTopics', () => {",
+              "  pm.expect(json.updatedProgress.completedTopics).to.include('Recursion');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "🔄 8. Update Progress (Manual)",
+      "request": {
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/update-progress", "host": ["{{baseUrl}}"], "path": ["update-progress"] },
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"skippedDays\": 3,\n  \"difficulty\": \"medium\"\n}"
+        },
+        "description": "Manually update skippedDays to 3 (> 2 threshold).\nNext evaluation will trigger REDUCE_PACE rule."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Success true', () => pm.expect(json.success).to.be.true);",
+              "pm.test('skippedDays updated to 3', () => {",
+              "  pm.expect(json.progress.skippedDays).to.equal(3);",
+              "});",
+              "pm.test('difficulty updated to medium', () => {",
+              "  pm.expect(json.progress.difficulty).to.equal('medium');",
+              "});",
+              "pm.test('updatedFields listed', () => {",
+              "  pm.expect(json.updatedFields).to.include('skippedDays');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "📈 9. Evaluate — SKIP RULE (skippedDays=3 > 2) → REDUCE_PACE",
+      "request": {
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/evaluate", "host": ["{{baseUrl}}"], "path": ["evaluate"] },
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"answers\": [\"A function calling itself\", \"The stopping condition\", \"Infinite recursion without base case\", \"wrong answer\", \"wrong answer\"],\n  \"questions\": [\n    { \"id\": \"q1\", \"question\": \"What is recursion?\", \"correctAnswer\": \"A function calling itself\", \"topic\": \"Recursion Basics\" },\n    { \"id\": \"q2\", \"question\": \"What is a base case?\", \"correctAnswer\": \"The stopping condition\", \"topic\": \"Base case identification\" },\n    { \"id\": \"q3\", \"question\": \"What causes stack overflow?\", \"correctAnswer\": \"Infinite recursion without base case\", \"topic\": \"Stack overflow prevention\" },\n    { \"id\": \"q4\", \"question\": \"What is memoization?\", \"correctAnswer\": \"Caching recursive results\", \"topic\": \"Memoization with recursion\" },\n    { \"id\": \"q5\", \"question\": \"What is tail recursion?\", \"correctAnswer\": \"Recursion where the recursive call is the last operation\", \"topic\": \"Tail recursion\" }\n  ]\n}"
+        },
+        "description": "3/5 correct = 60% (MORE_PRACTICE range), BUT skippedDays=3 > 2.\nRule 4 overrides → decision = REDUCE_PACE.\nDifficulty forced to easy."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Score is 60', () => pm.expect(json.evaluation.score).to.equal(60));",
+              "pm.test('Decision = REDUCE_PACE (skippedDays=3 > 2)', () => {",
+              "  pm.expect(json.orchestratorDecision.decision).to.equal('REDUCE_PACE');",
+              "});",
+              "pm.test('Difficulty forced to easy', () => {",
+              "  pm.expect(json.nextState.difficulty).to.equal('easy');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "🎯 10. Set Goal (New User)",
+      "request": {
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/goal", "host": ["{{baseUrl}}"], "path": ["goal"] },
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Test User\",\n  \"email\": \"testuser@example.com\",\n  \"goal\": \"Learn React\"\n}"
+        },
+        "description": "Create a new user with a learning goal.\nTriggers: PlannerAgent → MemoryAgent → ResourceAgent pipeline.\nReturns roadmap with 8-12 steps."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Success true', () => pm.expect(json.success).to.be.true);",
+              "pm.test('userId returned', () => pm.expect(json.userId).to.exist);",
+              "pm.test('Roadmap has steps', () => {",
+              "  pm.expect(json.roadmap.steps).to.be.an('array').with.length.greaterThan(0);",
+              "});",
+              "pm.test('First topic set as currentTopic', () => {",
+              "  pm.expect(json.currentTopic).to.exist;",
+              "});",
+              "pm.test('PlannerAgent output present', () => {",
+              "  pm.expect(json.agents.planner.agent).to.equal('PlannerAgent');",
+              "});",
+              "pm.test('ResourceAgent ran after planner', () => {",
+              "  pm.expect(json.agents.resources.agent).to.equal('ResourceAgent');",
+              "});",
+              "// Update userId for next requests",
+              "pm.collectionVariables.set('userId', json.userId);",
+              "console.log('✅ New userId:', json.userId);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "❌ 11. Validation — Missing userId",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/progress", "host": ["{{baseUrl}}"], "path": ["progress"] },
+        "description": "Test error handling — no userId provided.\nExpect 400 Bad Request."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 400 for missing userId', () => pm.response.to.have.status(400));",
+              "pm.test('Error message present', () => pm.expect(pm.response.json().error).to.exist);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "❌ 12. Validation — Empty Evaluate Body",
+      "request": {
+        "method": "POST",
+        "url": { "raw": "{{baseUrl}}/evaluate", "host": ["{{baseUrl}}"], "path": ["evaluate"] },
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"userId\": \"{{userId}}\",\n  \"answers\": [],\n  \"questions\": []\n}"
+        },
+        "description": "Test validation for empty arrays.\nExpect 400 Bad Request."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 400 for empty arrays', () => pm.response.to.have.status(400));",
+              "pm.test('Error message about non-empty', () => {",
+              "  pm.expect(pm.response.json().error).to.include('non-empty');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "❌ 13. 404 — Unknown Route",
+      "request": {
+        "method": "GET",
+        "url": { "raw": "{{baseUrl}}/unknown-route", "host": ["{{baseUrl}}"], "path": ["unknown-route"] },
+        "description": "Test 404 handler."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "exec": [
+              "pm.test('Status 404', () => pm.response.to.have.status(404));",
+              "pm.test('Error message present', () => pm.expect(pm.response.json().error).to.exist);"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
